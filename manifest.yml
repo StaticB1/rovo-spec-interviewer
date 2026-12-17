@@ -2,19 +2,23 @@ modules:
   rovo:agent:
     - key: spec-interviewer-agent
       name: Spec Interviewer
-      description: Interviews stakeholders about what they want built, writes the
-        requirements spec to Confluence and turns it into a Jira epic and
-        stories.
+      description: Interviews each stakeholder about what they want built, merges
+        their answers into one shared spec, flags where they disagree, scores
+        readiness, writes the spec to Confluence and turns it into a Jira epic
+        and stories.
       icon: resource:assets;icon.png
       prompt: resource:prompts;interviewer.md
       conversationStarters:
-        - Interview me about a new feature
-        - Turn this Jira issue into a full spec
-        - Interview me about this Confluence page
+        - Interview me about this Jira issue
+        - Interview me as another stakeholder on this spec
+        - Is this spec ready to build?
         - Publish the spec and create the Jira stories
       actions:
         - find-workspace
         - read-context
+        - load-spec
+        - save-interview
+        - review-readiness
         - publish-spec
         - create-stories
   action:
@@ -43,25 +47,89 @@ modules:
           type: string
           required: false
           description: The numeric id of the Confluence page to read.
-    - key: publish-spec
-      name: Publish the requirements spec to Confluence
-      function: publish-spec-fn
-      actionVerb: CREATE
-      description: Writes the requirements spec gathered in the interview to a
-        Confluence page in the given space. Updates the page if the project
-        already has one. Only after the stakeholder confirmed the summary.
+    - key: load-spec
+      name: Load the shared spec
+      function: load-spec-fn
+      actionVerb: GET
+      description: Loads the shared spec for a project, with who has been interviewed,
+        the open disagreements and the readiness score. Call it at the start of
+        every interview. Finds the spec from the current Jira issue or
+        Confluence page when no project name is given.
+      inputs:
+        projectName:
+          title: Project name
+          type: string
+          required: false
+          description: The project's name, as saved in the spec.
+        issueKey:
+          title: Jira issue key
+          type: string
+          required: false
+          description: A Jira issue the spec was started from or made, like ABC-12.
+    - key: save-interview
+      name: Save this stakeholder's answers to the shared spec
+      function: save-interview-fn
+      actionVerb: UPDATE
+      description: Merges what this stakeholder said into the shared spec, marks who
+        said each requirement, and records a disagreement wherever they
+        contradict someone interviewed earlier. Call it when the stakeholder
+        has confirmed the summary of their interview.
       inputs:
         specJson:
           title: Spec as JSON
           type: string
           required: true
-          description: The whole requirements spec as one JSON object, in the shape set
-            out in the agent instructions.
+          description: The whole spec as you now understand it, as one JSON object in the
+            shape set out in the agent instructions, including any conflicts.
+        stakeholderName:
+          title: Stakeholder name
+          type: string
+          required: true
+          description: The name of the person interviewed.
+        stakeholderRole:
+          title: Stakeholder role
+          type: string
+          required: false
+          description: Their role, like Support lead or Finance.
+    - key: review-readiness
+      name: Check whether the spec is ready to build
+      function: review-readiness-fn
+      actionVerb: GET
+      description: Scores the saved spec out of 100 (complete, clear, testable,
+        traced), lists missing sections, vague wording and open
+        disagreements. Use it before publishing and whenever asked if the spec
+        is ready.
+      inputs:
+        projectName:
+          title: Project name
+          type: string
+          required: false
+          description: The project's name, as saved in the spec.
+    - key: publish-spec
+      name: Publish the requirements spec to Confluence
+      function: publish-spec-fn
+      actionVerb: CREATE
+      description: Writes the saved spec to a Confluence page, or updates the page in
+        place, with who was interviewed, the readiness score, open
+        disagreements and a traceability table. Only after the owner said yes.
+      inputs:
+        projectName:
+          title: Project name
+          type: string
+          required: false
+          description: The project's name, as saved in the spec.
+        specJson:
+          title: Spec as JSON
+          type: string
+          required: false
+          description: Only if the spec was not saved with save-interview. The whole spec
+            as one JSON object.
         spaceKey:
           title: Confluence space key
           type: string
-          required: true
-          description: The key of the Confluence space to write the spec page in.
+          required: false
+          description: The key of the Confluence space for the spec page. Needed the first
+            time only.
         parentPageId:
           title: Parent page id
           type: string
@@ -71,16 +139,27 @@ modules:
       name: Create the Jira epic and stories
       function: create-stories-fn
       actionVerb: CREATE
-      description: Creates a Jira epic for the project and one story per user story in
-        the spec (or per functional requirement when there are no stories), with
-        acceptance criteria. Only after the stakeholder said yes.
+      description: Creates a Jira epic and stories from the saved spec. Refuses while
+        disagreements are open, skips stories already made, links look-alike
+        issues instead of duplicating, and updates the spec page. Only after
+        the owner said yes.
       inputs:
+        projectName:
+          title: Project name
+          type: string
+          required: false
+          description: The project's name, as saved in the spec.
         specJson:
           title: Spec as JSON
           type: string
-          required: true
-          description: The whole requirements spec as one JSON object, the same one sent
-            to publish-spec.
+          required: false
+          description: Only if the spec was not saved with save-interview.
+        override:
+          title: Create despite open disagreements
+          type: string
+          required: false
+          description: Set to "yes" only when the owner said to create the stories even
+            though disagreements are still open.
         projectKey:
           title: Jira project key
           type: string
@@ -91,7 +170,36 @@ modules:
           title: Spec page link
           type: string
           required: false
-          description: The link to the Confluence spec page, so each story links back to it.
+          description: The link to the Confluence spec page, so each story links back to
+            it. Not needed when the spec was published by this agent.
+  jira:issuePanel:
+    - key: spec-panel
+      title: Spec Interviewer
+      icon: resource:assets;icon.png
+      resource: view
+      render: native
+      resolver:
+        function: view-resolver
+  jira:issueContext:
+    - key: spec-context
+      title: Spec readiness
+      label: Spec readiness
+      icon: resource:assets;icon.png
+      resource: view
+      render: native
+      resolver:
+        function: view-resolver
+  confluence:contentBylineItem:
+    - key: spec-byline
+      title: Spec Interviewer
+      tooltip: How ready this spec is to build
+      icon: resource:assets;icon.png
+      resource: view
+      render: native
+      resolver:
+        function: view-resolver
+      dynamicProperties:
+        function: byline-props-fn
   function:
     - key: find-workspace-fn
       handler: index.findWorkspace
@@ -101,7 +209,19 @@ modules:
       handler: index.publishSpec
     - key: create-stories-fn
       handler: index.createStories
+    - key: load-spec-fn
+      handler: index.loadSpec
+    - key: save-interview-fn
+      handler: index.saveInterview
+    - key: review-readiness-fn
+      handler: index.reviewReadiness
+    - key: byline-props-fn
+      handler: index.bylineProps
+    - key: view-resolver
+      handler: resolver.handler
 resources:
+  - key: view
+    path: src/frontend/index.jsx
   - key: prompts
     path: prompts
   - key: assets
@@ -120,3 +240,4 @@ permissions:
     - read:space:confluence
     - read:page:confluence
     - write:page:confluence
+    - storage:app

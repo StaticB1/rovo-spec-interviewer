@@ -1,8 +1,8 @@
 {
   "name": "rovo-spec-interviewer",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "Spec Interviewer for Atlassian Rovo: a Forge app whose Rovo agent interviews stakeholders and writes the spec to Confluence and the stories to Jira.",
+  "description": "Spec Interviewer for Atlassian Rovo: a Forge app whose Rovo agent interviews each stakeholder, merges their answers into one spec, flags disagreements, scores readiness, and writes the spec to Confluence and the stories to Jira.",
   "type": "module",
   "main": "src/index.js",
   "scripts": {
@@ -10,7 +10,12 @@
     "lint": "forge lint"
   },
   "dependencies": {
-    "@forge/api": "8.6.0"
+    "@forge/api": "8.6.0",
+    "@forge/bridge": "7.5.1",
+    "@forge/kvs": "2.1.5",
+    "@forge/react": "12.6.2",
+    "@forge/resolver": "2.0.2",
+    "react": "^18.3.1"
   },
   "license": "MIT"
 }

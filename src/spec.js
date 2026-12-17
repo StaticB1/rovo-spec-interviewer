@@ -16,6 +16,8 @@ const str = (v, max = MAX_TEXT) => (typeof v === 'string' ? v.trim().slice(0, ma
 const strList = (v) => (Array.isArray(v) ? v.map((x) => str(x)).filter(Boolean).slice(0, MAX_ITEMS) : []);
 const objList = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object').slice(0, MAX_ITEMS) : []);
 const oneOf = (v, allowed, fallback) => (allowed.includes(v) ? v : fallback);
+const names = (v) => (Array.isArray(v) ? v.map((x) => str(x, 80)).filter(Boolean).slice(0, 12) : []);
+const ids = (v) => (Array.isArray(v) ? v.map((x) => str(x, 20).toUpperCase()).filter(Boolean).slice(0, 20) : []);
 
 /**
  * Parse and clean the spec the agent passes as a JSON string. Unknown fields are
@@ -44,6 +46,7 @@ export function parseSpec(input) {
     title: str(r.title, 200),
     priority: oneOf(r.priority, ['High', 'Medium', 'Low'], 'Medium'),
     description: str(r.description),
+    sources: names(r.sources),
   })).filter((r) => r.title || r.description);
 
   const nfr = objList(raw.nonFunctionalRequirements).map((r, i) => ({
@@ -51,6 +54,7 @@ export function parseSpec(input) {
     category: oneOf(r.category, ['Performance', 'Security', 'Usability', 'Scalability', 'Reliability', 'Other'], 'Other'),
     requirement: str(r.requirement, 300),
     detail: str(r.detail),
+    sources: names(r.sources),
   })).filter((r) => r.requirement);
 
   const stories = objList(raw.userStories).map((s, i) => ({
@@ -59,7 +63,20 @@ export function parseSpec(input) {
     action: str(s.action, 400),
     benefit: str(s.benefit, 400),
     acceptanceCriteria: strList(s.acceptanceCriteria),
+    requirementIds: ids(s.requirementIds),
+    sources: names(s.sources),
   })).filter((s) => s.action);
+
+  const conflicts = objList(raw.conflicts).map((c, i) => ({
+    id: str(c.id, 20) || `C-${String(i + 1).padStart(3, '0')}`,
+    topic: str(c.topic, 200),
+    ref: str(c.ref, 20).toUpperCase(),
+    positions: objList(c.positions)
+      .map((p) => ({ stakeholder: str(p.stakeholder, 80), says: str(p.says, 600) }))
+      .filter((p) => p.says),
+    status: oneOf(c.status, ['open', 'resolved'], 'open'),
+    resolution: str(c.resolution, 600),
+  })).filter((c) => c.topic && (c.positions.length || c.status === 'resolved'));
 
   return {
     metadata: { projectName, clientName: str(meta.clientName, 120) },
@@ -81,6 +98,7 @@ export function parseSpec(input) {
       .map((d) => ({ name: str(d.name, 120), type: oneOf(d.type, ['External', 'Internal'], 'External'), purpose: str(d.purpose) }))
       .filter((d) => d.name),
     openQuestions: strList(raw.openQuestions),
+    conflicts,
   };
 }
 
@@ -101,6 +119,17 @@ const table = (head, rows) =>
         .map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`)
         .join('')}</tbody></table>`
     : '';
+// cells already written as storage format
+const htmlTable = (head, rows) =>
+  rows.length
+    ? `<table><tbody><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr>${rows
+        .map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`)
+        .join('')}</tbody></table>`
+    : '';
+const status = (title, colour) =>
+  `<ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">${colour}</ac:parameter><ac:parameter ac:name="title">${esc(title)}</ac:parameter></ac:structured-macro>`;
+const PRIORITY_COLOUR = { High: 'Red', Medium: 'Yellow', Low: 'Grey' };
+const titled = (title, body) => `<p><strong>${esc(title)}</strong>${body ? `<br/>${esc(body)}` : ''}</p>`;
 const panel = (name, title, body) =>
   `<ac:structured-macro ac:name="${name}"><ac:parameter ac:name="title">${esc(title)}</ac:parameter><ac:rich-text-body>${body}</ac:rich-text-body></ac:structured-macro>`;
 
@@ -111,25 +140,51 @@ export function pageTitle(spec) {
 }
 
 /** Render the spec as a Confluence page body (storage format). */
-export function toStorage(spec, { when = new Date(), storyLinks = [] } = {}) {
+export function toStorage(spec, { when = new Date(), storyLinks = [], stakeholders = [], readiness = null, trace = [] } = {}) {
   const es = spec.executiveSummary;
   const date = when.toISOString().slice(0, 10);
+  const who = stakeholders.length
+    ? ` from interviews with ${esc(stakeholders.map((s) => (s.role ? `${s.name} (${s.role})` : s.name)).join(', '))}`
+    : ' in a Rovo interview';
+  const open = (spec.conflicts || []).filter((c) => c.status === 'open');
   const parts = [
     panel(
       'info',
       'Written by the Spec Interviewer agent',
-      `<p>Captured in a Rovo interview and last written on ${esc(date)}. Edit this page freely; ask the agent to update it after another interview.</p>`,
+      `<p>Captured${who}; last written on ${esc(date)}.${
+        readiness ? ` Readiness <strong>${readiness.score}/100</strong>: ${esc(readiness.gateLabel)}.` : ''
+      } Edit this page freely; ask the agent to update it after another interview.</p>`,
     ),
+    open.length
+      ? panel(
+          'warning',
+          `${open.length} disagreement${open.length > 1 ? 's' : ''} to settle before building`,
+          `<ul>${open
+            .map((c) => `<li><strong>${esc(c.topic)}</strong>: ${c.positions.map((p) => `${esc(p.stakeholder || 'someone')} says &ldquo;${esc(p.says)}&rdquo;`).join('; ')}</li>`)
+            .join('')}</ul>`,
+        )
+      : '',
     section('Overview', es.overview ? `<p>${esc(es.overview)}</p>` : ''),
     section('Goals', ul(es.goals)),
     section('Target users', table(['Group', 'Description'], es.targetUsers.map((u) => [u.group, u.description]))),
     section(
       'Functional requirements',
-      table(['ID', 'Requirement', 'Priority', 'Description'], spec.functionalRequirements.map((r) => [r.id, r.title, r.priority, r.description])),
+      htmlTable(
+        ['ID', 'Requirement', 'Priority', 'Said by'],
+        spec.functionalRequirements.map((r) => [
+          esc(r.id),
+          titled(r.title || r.description, r.title ? r.description : ''),
+          status(r.priority, PRIORITY_COLOUR[r.priority] || 'Grey'),
+          esc((r.sources || []).join(', ')),
+        ]),
+      ),
     ),
     section(
       'Non-functional requirements',
-      table(['ID', 'Category', 'Requirement', 'Detail'], spec.nonFunctionalRequirements.map((r) => [r.id, r.category, r.requirement, r.detail])),
+      htmlTable(
+        ['ID', 'Category', 'Requirement and target', 'Said by'],
+        spec.nonFunctionalRequirements.map((r) => [esc(r.id), esc(r.category), titled(r.requirement, r.detail), esc((r.sources || []).join(', '))]),
+      ),
     ),
     section(
       'User stories',
@@ -149,11 +204,32 @@ export function toStorage(spec, { when = new Date(), storyLinks = [] } = {}) {
     section('Dependencies', table(['Name', 'Type', 'Purpose'], spec.dependencies.map((d) => [d.name, d.type, d.purpose]))),
     section('Success criteria', ul(spec.successCriteria)),
     spec.openQuestions.length ? panel('note', 'Open questions', ul(spec.openQuestions)) : '',
-    storyLinks.length
+    (spec.conflicts || []).some((c) => c.status === 'resolved')
+      ? section(
+          'Settled disagreements',
+          ul(spec.conflicts.filter((c) => c.status === 'resolved').map((c) => `${c.topic}: ${c.resolution || 'settled'}`)),
+        )
+      : '',
+    trace.length ? section('Traceability', traceTable(trace)) : '',
+    storyLinks.length && !trace.length
       ? section('Jira backlog', `<ul>${storyLinks.map((l) => `<li><a href="${esc(l.url)}">${esc(l.key)}</a> ${esc(l.summary)}</li>`).join('')}</ul>`)
       : '',
   ];
   return parts.filter(Boolean).join('');
+}
+
+/** Requirement to story to live Jira status (the Jira macro renders the status). */
+function traceTable(trace) {
+  const covered = trace.filter((t) => t.issueKeys.length).length;
+  const jira = (k) => `<ac:structured-macro ac:name="jira"><ac:parameter ac:name="key">${esc(k)}</ac:parameter></ac:structured-macro>`;
+  return `<p>${covered} of ${trace.length} requirements have a Jira story.</p><table><tbody><tr><th>Requirement</th><th>User stories</th><th>Jira (live status)</th></tr>${trace
+    .map(
+      (t) =>
+        `<tr><td>${esc(`${t.id} ${t.title}`)}</td><td>${esc(t.storyIds.join(', ') || 'none yet')}</td><td>${
+          t.issueKeys.length ? t.issueKeys.map(jira).join(' ') : '<em>not in Jira</em>'
+        }</td></tr>`,
+    )
+    .join('')}</tbody></table>`;
 }
 
 /** "a user", "an admin", leaves "the" and plurals alone. */
