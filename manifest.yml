@@ -1,0 +1,122 @@
+modules:
+  rovo:agent:
+    - key: spec-interviewer-agent
+      name: Spec Interviewer
+      description: Interviews stakeholders about what they want built, writes the
+        requirements spec to Confluence and turns it into a Jira epic and
+        stories.
+      icon: resource:assets;icon.png
+      prompt: resource:prompts;interviewer.md
+      conversationStarters:
+        - Interview me about a new feature
+        - Turn this Jira issue into a full spec
+        - Interview me about this Confluence page
+        - Publish the spec and create the Jira stories
+      actions:
+        - find-workspace
+        - read-context
+        - publish-spec
+        - create-stories
+  action:
+    - key: find-workspace
+      name: Find Confluence spaces and Jira projects
+      function: find-workspace-fn
+      actionVerb: GET
+      description: Lists the Confluence spaces and Jira projects the user can use, and
+        the page or issue the conversation was opened from. Use it before
+        publishing to pick where the spec and stories go.
+    - key: read-context
+      name: Read a Jira issue or Confluence page
+      function: read-context-fn
+      actionVerb: GET
+      description: Reads a Jira issue or a Confluence page so the interview can start
+        from what is already written. Uses the current issue or page when none
+        is given.
+      inputs:
+        issueKey:
+          title: Jira issue key
+          type: string
+          required: false
+          description: The key of the Jira issue to read, like ABC-12.
+        pageId:
+          title: Confluence page id
+          type: string
+          required: false
+          description: The numeric id of the Confluence page to read.
+    - key: publish-spec
+      name: Publish the requirements spec to Confluence
+      function: publish-spec-fn
+      actionVerb: CREATE
+      description: Writes the requirements spec gathered in the interview to a
+        Confluence page in the given space. Updates the page if the project
+        already has one. Only after the stakeholder confirmed the summary.
+      inputs:
+        specJson:
+          title: Spec as JSON
+          type: string
+          required: true
+          description: The whole requirements spec as one JSON object, in the shape set
+            out in the agent instructions.
+        spaceKey:
+          title: Confluence space key
+          type: string
+          required: true
+          description: The key of the Confluence space to write the spec page in.
+        parentPageId:
+          title: Parent page id
+          type: string
+          required: false
+          description: Optional id of the page to put the spec page under.
+    - key: create-stories
+      name: Create the Jira epic and stories
+      function: create-stories-fn
+      actionVerb: CREATE
+      description: Creates a Jira epic for the project and one story per user story in
+        the spec (or per functional requirement when there are no stories), with
+        acceptance criteria. Only after the stakeholder said yes.
+      inputs:
+        specJson:
+          title: Spec as JSON
+          type: string
+          required: true
+          description: The whole requirements spec as one JSON object, the same one sent
+            to publish-spec.
+        projectKey:
+          title: Jira project key
+          type: string
+          required: true
+          description: The key of the Jira project to create the epic and stories in, like
+            ABC.
+        specPageUrl:
+          title: Spec page link
+          type: string
+          required: false
+          description: The link to the Confluence spec page, so each story links back to it.
+  function:
+    - key: find-workspace-fn
+      handler: index.findWorkspace
+    - key: read-context-fn
+      handler: index.readContext
+    - key: publish-spec-fn
+      handler: index.publishSpec
+    - key: create-stories-fn
+      handler: index.createStories
+resources:
+  - key: prompts
+    path: prompts
+  - key: assets
+    path: assets
+app:
+  runtime:
+    name: nodejs22.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - read:space:confluence
+    - read:page:confluence
+    - write:page:confluence
