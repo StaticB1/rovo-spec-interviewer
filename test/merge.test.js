@@ -109,3 +109,42 @@ test('long changes are quoted as the words that differ', async () => {
   assert.ok(a.startsWith('…') && b.includes('200 dollars'));
   assert.ok(!b.includes('Agents see every request'));
 });
+
+test('settling replaces a reworded rule and a vague placeholder, the way the demo said it', () => {
+  const spec = (rules, conflicts) => parseSpec({ metadata: { projectName: 'Refunds' }, business: { rules }, conflicts });
+  let { record } = mergeInterview(
+    newRecord('refunds', now),
+    spec([
+      'Refunds are only allowed within 30 days of delivery.',
+      'Refunds are only allowed within a set period from delivery.',
+      'No store credit is permitted.',
+    ]),
+    { name: 'Tendai' },
+    now,
+  );
+  record.spec.conflicts = [{ id: 'C-001', topic: 'Refund window', ref: '', status: 'open', resolution: '', positions: [{ stakeholder: 'Tendai', says: '30 days' }, { stakeholder: 'Rudo', says: '14 days' }] }];
+  // the agent echoes the stored rules (in any order) next to the settled one
+  const settle = spec(
+    ['Refunds are only allowed within 14 days from delivery.', 'Refunds are only allowed within 30 days of delivery.', 'No store credit is permitted.'],
+    [{ id: 'C-001', topic: 'Refund window', status: 'resolved', resolution: '14 days from delivery' }],
+  );
+  record = mergeInterview(record, settle, { name: 'Farai' }, now).record;
+  assert.deepEqual(record.spec.business.rules, ['Refunds are only allowed within 14 days from delivery.', 'No store credit is permitted.']);
+});
+
+test('a reworded rule with a new number is a disagreement; the same numbers are not', async () => {
+  const { sameRule, placeholderFor } = await import('../src/merge.js');
+  assert.ok(sameRule('Refunds within 30 days of delivery', 'Refunds are allowed within 14 days from delivery'));
+  assert.ok(!sameRule('Refunds over 200 dollars need approval', 'Refunds go back to the original card'));
+  assert.ok(placeholderFor('Refunds only within a set period from delivery', 'Refunds within 14 days from delivery'));
+  assert.ok(!placeholderFor('No store credit is permitted', 'Refunds within 14 days from delivery'));
+  const r1 = parseSpec({ metadata: { projectName: 'Refunds' }, business: { rules: ['Refunds within 30 days of delivery'] } });
+  const r2 = parseSpec({ metadata: { projectName: 'Refunds' }, business: { rules: ['Refunds are allowed within 14 days from delivery'] } });
+  const r3 = parseSpec({ metadata: { projectName: 'Refunds' }, business: { rules: ['Refunds allowed within 30 days from delivery'] } });
+  let { record } = mergeInterview(newRecord('refunds', now), r1, { name: 'Tendai' }, now);
+  const m2 = mergeInterview(record, r2, { name: 'Rudo' }, now);
+  assert.equal(m2.summary.disagreements.length, 1);
+  const m3 = mergeInterview(record, r3, { name: 'Tendai' }, now);
+  assert.deepEqual(m3.record.spec.business.rules, ['Refunds within 30 days of delivery']);
+  assert.equal(m3.summary.disagreements.length, 0);
+});

@@ -40,8 +40,29 @@ export function gist(a, b, context = 3) {
   return A.length + B.length > 24 ? [cut(A), cut(B)] : [A.join(' '), B.join(' ')];
 }
 
-// same sentence apart from its numbers: "within 30 days" vs "within 14 days"
-const nearKey = (t) => norm(t).replace(/\d+( \d+)?/g, '#');
+// The same rule said differently: "within 30 days of delivery" vs "within 14 days from delivery".
+// Compares the words that carry meaning, without numbers or filler.
+const FILLER = new Set(['the', 'are', 'is', 'be', 'been', 'only', 'must', 'should', 'will', 'can', 'may', 'of', 'from', 'within', 'after', 'before', 'for', 'to', 'and', 'or', 'by', 'on', 'in', 'at', 'up', 'than', 'any', 'all']);
+const VAGUE = new Set(['set', 'certain', 'fixed', 'agreed', 'given', 'limited', 'some', 'period', 'time', 'window', 'number', 'amount']);
+const ruleWords = (t) =>
+  new Set(
+    norm(t)
+      .split(' ')
+      .filter((w) => w && !/\d/.test(w) && !FILLER.has(w) && w.length > 1)
+      .map((w) => w.replace(/(ing|ed|es|s)$/, '')),
+  );
+const overlap = (A, B, over) => [...A].filter((w) => B.has(w)).length / Math.max(1, over(A.size, B.size));
+const digits = (t) => (String(t).match(/\d+/g) || []).join(',');
+/** "within 30 days of delivery" and "within 14 days from delivery" are one rule. */
+export const sameRule = (a, b) => /\d/.test(a + b) && overlap(ruleWords(a), ruleWords(b), Math.max) >= 0.75;
+/** "within a set period from delivery" is a placeholder for "within 14 days from delivery". */
+export const placeholderFor = (vague, exact) => {
+  if (/\d/.test(vague) || !/\d/.test(exact)) return false;
+  const all = ruleWords(vague);
+  const V = new Set([...all].filter((w) => !VAGUE.has(w)));
+  // it must say something vague ("a set period") and otherwise be the same rule
+  return V.size < all.size && V.size >= 2 && overlap(V, ruleWords(exact), Math.min) >= 0.75;
+};
 
 const LIST_LABELS = {
   goals: 'Goal',
@@ -98,17 +119,25 @@ export function mergeInterview(record, incoming, who, now = new Date().toISOStri
   // same rule said differently: replaced when the owner is settling, otherwise a disagreement.
   const mergeList = (key, old = [], inc = []) => {
     const out = [...old];
+    const stored = new Set(old.map(norm)); // the agent often echoes the stored list back
     for (const x of inc) {
-      if (!x || out.some((y) => norm(y) === norm(x))) continue;
-      const j = out.findIndex((y) => nearKey(y) === nearKey(x) && /\d/.test(x));
+      if (!x || stored.has(norm(x)) || out.some((y) => norm(y) === norm(x))) continue;
+      const j = out.findIndex((y) => sameRule(y, x));
+      if (settling) {
+        // the owner's settled wording replaces every earlier version, including a vague placeholder
+        const stale = out.map((y, i) => (sameRule(y, x) || placeholderFor(y, x) ? i : -1)).filter((i) => i >= 0);
+        if (!stale.length) out.push(x);
+        else {
+          out[stale[0]] = x;
+          for (const i of stale.slice(1).reverse()) out.splice(i, 1);
+        }
+        continue;
+      }
       if (j < 0) {
         out.push(x);
         continue;
       }
-      if (settling) {
-        out[j] = x;
-        continue;
-      }
+      if (digits(out[j]) === digits(x)) continue; // reworded, same numbers: keep the first wording
       // the agent may already have recorded this one itself (same new number in an open disagreement)
       const fresh = (x.match(/\d+/g) || []).filter((d) => !(out[j].match(/\d+/g) || []).includes(d));
       const known = conflicts.some((c) => c.status === 'open' && c.positions.some((p) => fresh.some((d) => new RegExp(`\\b${d}\\b`).test(p.says))));

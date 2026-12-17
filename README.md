@@ -39,7 +39,7 @@ Made by Statotech Systems.
 - `find-workspace`: the Confluence spaces and Jira projects the user can use, and where the chat was opened.
 - `read-context`: reads a Jira issue or Confluence page to start from.
 - `load-spec`: the shared spec so far, who was interviewed, open disagreements and readiness. Called at the start of every interview.
-- `save-interview` (asks the user to confirm): merges one stakeholder's answers. New items are tagged with the speaker. A person may refine what they said. A change to what someone else said, or a rule whose number changes ("30 days" against "14 days"), becomes a disagreement instead of an overwrite. Nothing is deleted.
+- `save-interview` (asks the user to confirm): merges one stakeholder's answers. New items are tagged with the speaker. A person may refine what they said. A change to what someone else said, or a rule whose number changes ("30 days" against "14 days"), becomes a disagreement instead of an overwrite, even when the wording changes too ("within 30 days of delivery" against "within 14 days from delivery"). Nothing is deleted, with one exception: when the owner settles a disagreement, the agreed rule replaces the earlier versions of it, including a vague placeholder such as "within a set period".
 - `review-readiness`: the score, the gate and the fix list.
 - `publish-spec` (confirm): writes or updates the spec page.
 - `create-stories` (confirm): refuses while disagreements are open, unless the owner overrides. It skips stories already made, and searches the project for look-alike issues and links them instead of creating duplicates. It then refreshes the page's traceability table.

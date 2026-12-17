@@ -18,6 +18,7 @@
  */
 import api, { route } from '@forge/api';
 import { readiness, traceability } from './readiness.js';
+import { likeness } from './similar.js';
 import { newRecord, mergeInterview } from './merge.js';
 import { specId, getRecord, putRecord, findRecord, indexIssue, indexPage } from './store.js';
 import {
@@ -381,40 +382,33 @@ async function createIssues(issueUpdates) {
   return { issues: j.issues || [], errors: j.errors || [] };
 }
 
-const sigWords = (t) =>
-  String(t || '')
-    .toLowerCase()
-    .replace(/^[a-z]+-\d+:\s*/, '')
-    .replace(/[^a-z0-9 ]+/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length > 3 && !['should', 'must', 'with', 'that', 'their', 'from', 'customer', 'user'].includes(w));
-
-/** Existing issues in the project that look like this item (shared significant words). */
-async function lookalike(projectKey, item, ownKeys) {
-  const w = sigWords(item.summary);
-  if (w.length < 2) return null;
-  const jql = `project = "${projectKey}" AND summary ~ "${w.slice(0, 4).join(' ')}" ORDER BY created DESC`;
+/** The project's recent issues, read once per create-stories call. */
+async function recentIssues(projectKey) {
   try {
     const j = await json(
       await asUser().requestJira(route`/rest/api/3/search/jql`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ jql, fields: ['summary'], maxResults: 5 }),
+        body: JSON.stringify({ jql: `project = "${projectKey}" AND issuetype != Epic ORDER BY created DESC`, fields: ['summary'], maxResults: 100 }),
       }),
       'Looking for duplicates',
     );
-    const mine = new Set(w);
-    for (const iss of j.issues || []) {
-      if (ownKeys.has(iss.key)) continue;
-      const theirs = new Set(sigWords(iss.fields?.summary));
-      const shared = [...mine].filter((x) => theirs.has(x)).length;
-      const sim = shared / Math.max(1, Math.min(mine.size, theirs.size));
-      if (sim >= 0.6 && shared >= 2) return { key: iss.key, summary: iss.fields?.summary };
-    }
+    return (j.issues || []).map((i) => ({ key: i.key, summary: i.fields?.summary || '' }));
   } catch (e) {
     console.warn(e.message);
+    return [];
   }
-  return null;
+}
+
+/** An existing issue that already covers this item, if any. */
+function lookalike(existing, item, ownKeys) {
+  let best = null;
+  for (const iss of existing) {
+    if (ownKeys.has(iss.key)) continue;
+    const l = likeness(item.summary, iss.summary);
+    if (l.shared >= 2 && l.score >= 0.6 && (!best || l.score > best.score)) best = { ...iss, score: l.score };
+  }
+  return best;
 }
 
 export async function createStories(payload) {
@@ -459,8 +453,9 @@ export async function createStories(payload) {
     const ownKeys = new Set(Object.values(map).flat().concat(rec.issues.epic ? [rec.issues.epic.key] : []));
     const duplicates = [];
     const toCreate = [];
+    const existing = await recentIssues(projectKey);
     for (const item of fresh) {
-      const dup = await lookalike(projectKey, item, ownKeys);
+      const dup = lookalike(existing, item, ownKeys);
       if (dup) {
         duplicates.push({ ref: item.ref, summary: item.summary, existing: dup.key, existingSummary: dup.summary, url: `${base}/browse/${dup.key}` });
         map[item.ref] = [dup.key];

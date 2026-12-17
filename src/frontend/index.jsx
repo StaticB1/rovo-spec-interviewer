@@ -272,6 +272,11 @@ function Compact({ v, setError }) {
         <Text weight="bold">{v.projectName}</Text>
         <Lozenge appearance={g.appearance} isBold>{r.gateLabel}</Lozenge>
       </Inline>
+      {v.thisIssue?.ref && v.thisIssue.ref !== 'epic' ? (
+        <SectionMessage appearance="information" title={`From the spec: ${v.thisIssue.ref}`}>
+          {v.thisIssue.requirements.length ? <Text>{`Covers ${v.thisIssue.requirements.join('; ')}`}</Text> : <Text>{v.thisIssue.story}</Text>}
+        </SectionMessage>
+      ) : null}
       <Inline space="space.100" alignBlock="baseline">
         <Heading size="xlarge" as="div">{String(r.score)}</Heading>
         <Text color="color.text.subtle">{`of 100 · ${v.stakeholders.length} interviewed`}</Text>
@@ -294,13 +299,20 @@ function Compact({ v, setError }) {
 function App() {
   const [v, setV] = useState(null);
   const [error, setError] = useState('');
-  const load = () => {
-    setV(null);
+  const sig = (x) => (x ? JSON.stringify([x.found, x.updatedAt, x.readiness?.score, x.conflicts?.map((c) => c.status), x.trace?.map((t) => t.live.map((l) => l.name))]) : '');
+  const load = (quiet) => {
+    if (!quiet) setV(null);
     invoke('getView')
-      .then(setV)
-      .catch((e) => setError(e.message || 'Could not load the spec.'));
+      .then((nv) => setV((old) => (quiet && sig(old) === sig(nv) ? old : nv)))
+      .catch((e) => (quiet ? null : setError(e.message || 'Could not load the spec.')));
   };
-  useEffect(load, []);
+  // load once, then check quietly every 8 seconds for 20 minutes, so a save in the chat shows up here
+  useEffect(() => {
+    load(false);
+    let n = 0;
+    const timer = setInterval(() => (++n > 150 ? clearInterval(timer) : load(true)), 8000);
+    return () => clearInterval(timer);
+  }, []);
 
   if (!v && !error) return <Spinner label="Loading the spec" />;
   if (!v) return <SectionMessage appearance="error" title="Something went wrong"><Text>{error}</Text></SectionMessage>;
@@ -367,7 +379,7 @@ function App() {
           Interview a stakeholder
         </Button>
         {v.page?.url ? <LinkButton href={v.page.url} target="_blank">Open spec page</LinkButton> : null}
-        <Button appearance="subtle" onClick={load}>Refresh</Button>
+        <Button appearance="subtle" onClick={() => load(false)}>Refresh</Button>
       </Inline>
     </Stack>
   );
